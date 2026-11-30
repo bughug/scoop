@@ -1,9 +1,9 @@
 {
-    "version": "0.4.1309",
+    "version": "0.4.1325",
     "description": "A beautiful desktop application that unifies your AI experience. Seamlessly switch between OpenAI, Anthropic, Google Gemini, and custom providers.",
     "homepage": "https://github.com/yetone/alma-releases",
-    "url": "https://github.com/yetone/alma-releases/releases/download/v0.4.1309/alma-0.4.1309-win-x64.exe#/dl.7z",
-    "hash": "b875f6879f72ae8ed349ba8ac6eda40f619f323fb1bc2140e795511a71e08f17",
+    "url": "https://github.com/yetone/alma-releases/releases/download/v0.4.1325/alma-0.4.1325-win-x64.exe#/dl.7z",
+    "hash": "5fa75f96dfdb86131291f78d129b5d7120794ee685bc22fddaa6a88fca0d67fb",
     "shortcuts": [
         [
             "Alma.exe",
