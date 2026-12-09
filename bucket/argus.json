@@ -7,7 +7,8 @@
         "url": "https://github.com/Ray-lea/Argus/blob/main/LICENSE"
     },
     "notes": [
-        "This is the portable build: the privileged service and in-app updates are not available.",
+        "This is the portable build: it has no in-app updates and no Start menu shortcut or uninstall entry; update with 'scoop update argus'.",
+        "The privileged service and Task Manager replacement can be enabled in Settings, but they do not update with new releases. Argus recommends its installed version for these; a Scoop app folder is writable by your user account.",
         "Settings are linked to %APPDATA%\\dev.argus.taskmanager and history/logs to %LOCALAPPDATA%\\dev.argus.taskmanager, both kept under '$persist_dir\\AppData'.",
         "On first install existing Argus data is migrated into that folder. If both the old and the persisted copy have data, the old copy is kept next to it as '*.original-<timestamp>'.",
         "Uninstalling keeps this data. Use 'scoop uninstall -p argus' to remove it as well."
