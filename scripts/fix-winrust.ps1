@@ -1,0 +1,275 @@
+# Recover Windows after a failed WinRust uninstall: removes every WinRust component, restores what
+# rust-explorer changed (services, folder associations, Winlogon), and hands the desktop, taskbar
+# and Task Manager back to Windows. Run it elevated; it reopens itself with UAC when needed.
+$elevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $elevated -and $PSCommandPath) {
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"" -Verb RunAs
+    exit
+}
+
+$ErrorActionPreference = 'SilentlyContinue'
+$pf = $env:ProgramFiles
+
+# Shell/taskbar helpers. The C# source is kept as an array so this file never contains a
+# nested here-string terminator (the Scoop uninstaller embeds it in one).
+$shellCode = @(
+    'using System;'
+    'using System.Runtime.InteropServices;'
+    'public static class WinRustShell {'
+    '    [StructLayout(LayoutKind.Sequential)] public struct APPBARDATA {'
+    '        public uint cbSize;'
+    '        public IntPtr hWnd;'
+    '        public uint uCallbackMessage;'
+    '        public uint uEdge;'
+    '        public RECT rc;'
+    '        public IntPtr lParam;'
+    '    }'
+    '    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }'
+    '    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetShellWindow();'
+    '    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);'
+    '    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);'
+    '    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);'
+    '    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);'
+    '    [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);'
+    '}'
+) -join "`n"
+Add-Type -TypeDefinition $shellCode
+
+function Get-Taskbar {
+    [WinRustShell]::FindWindow('Shell_TrayWnd', $null)
+}
+
+# Explorer is the shell when the shell window belongs to explorer.exe and so does a Shell_TrayWnd.
+function Test-ExplorerShell {
+    $shell = [WinRustShell]::GetShellWindow()
+    if ($shell -eq [IntPtr]::Zero) { return $false }
+    $shellPid = 0
+    [void][WinRustShell]::GetWindowThreadProcessId($shell, [ref]$shellPid)
+    $process = Get-Process -Id $shellPid -ErrorAction SilentlyContinue
+    if (-not $process -or $process.ProcessName -ne 'explorer') { return $false }
+    $taskbar = Get-Taskbar
+    if ($taskbar -eq [IntPtr]::Zero) { return $false }
+    $taskbarPid = 0
+    [void][WinRustShell]::GetWindowThreadProcessId($taskbar, [ref]$taskbarPid)
+    return $taskbarPid -eq $shellPid
+}
+
+# Starts Explorer as the shell with the user's normal token: started from this elevated process it would otherwise
+# inherit administrator rights (and a shell started while another desktop is up stays a plain folder host).
+function Ensure-ExplorerShell {
+    for ($i = 0; $i -lt 30 -and -not (Test-ExplorerShell); $i++) { Start-Sleep -Milliseconds 100 }
+    if (Test-ExplorerShell) { return }
+    Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine -match '(?i)explorer\.exe"?\s*$' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 300
+    $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($admin) {
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\runas.exe') -ArgumentList '/trustlevel:0x20000', (Join-Path $env:SystemRoot 'explorer.exe') -WindowStyle Hidden
+    } else {
+        Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe')
+    }
+    for ($i = 0; $i -lt 200 -and -not (Test-ExplorerShell); $i++) { Start-Sleep -Milliseconds 100 }
+}
+
+# What `topbar.exe --restore` does, for when that executable is already gone (Defender, a partial uninstall):
+# give the taskbar back its saved always-on-top / auto-hide bits and show it.
+function Restore-TaskbarWindow {
+    $taskbar = Get-Taskbar
+    if ($taskbar -eq [IntPtr]::Zero) { return $false }
+    $stateFile = Join-Path $env:APPDATA 'topbar-taskbar-state.txt'
+    if (Test-Path -LiteralPath $stateFile) {
+        $state = 2
+        $saved = 0
+        if ([int]::TryParse(([string](Get-Content -LiteralPath $stateFile -Raw)).Trim(), [ref]$saved)) { $state = $saved }
+        $bar = New-Object -TypeName 'WinRustShell+APPBARDATA'
+        $bar.cbSize = [uint32][Runtime.InteropServices.Marshal]::SizeOf([type][WinRustShell+APPBARDATA])
+        $bar.hWnd = $taskbar
+        $bar.lParam = [IntPtr]$state
+        [void][WinRustShell]::SHAppBarMessage(10, [ref]$bar) # ABM_SETSTATE
+        Remove-Item -LiteralPath $stateFile -Force
+    }
+    [void][WinRustShell]::ShowWindow($taskbar, 8) # SW_SHOWNA
+    return $true
+}
+
+# Stop the components first: a running topbar holds the taskbar hidden and locks its files.
+foreach ($n in 'topbar', 'reshell', 'rs-shell', 'rust-explorer', 'rs-launcher', 'rtaskmgr-win32', 'rs', 'rs-du', 'debloat') {
+    Get-Process -Name $n | Stop-Process -Force
+}
+foreach ($n in 'wiztree', 'photoview', 'rust-settings') {
+    Get-Process -Name $n | Where-Object { $_.Path -like "$pf\*" } | Stop-Process -Force
+}
+Start-Sleep -Milliseconds 400
+
+# Autostart entries and scheduled tasks WinRust added: nothing may restart while the shell is handed back.
+foreach ($t in 'topbar', 'reshell', 'rs-overlay', 'rs-launcher', 'rtaskmgr', 'WinRust-update') {
+    schtasks /delete /tn $t /f 2>&1 | Out-Null
+}
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+foreach ($v in 'topbar', 'reshell', 'rs-overlay', 'rs-launcher', 'WinRustNightLight') {
+    Remove-ItemProperty -LiteralPath $run -Name $v
+}
+Remove-Item -LiteralPath 'HKCU:\Software\rs-shell' -Recurse -Force
+Remove-Item -LiteralPath 'HKCU:\Software\WinRust\NightLight' -Recurse -Force
+Remove-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\WinRust' -Recurse -Force
+
+# rust-explorer replaced Explorer: restore what it saved before handing the shell back.
+# Its state key holds the service startup modes, the running states and the Winlogon switch.
+$rx = 'HKLM:\SOFTWARE\plugin-launcher\rust-explorer'
+$rxDir = Join-Path $pf 'rust-explorer'
+if (Test-Path -LiteralPath $rx) {
+    $props = Get-ItemProperty -LiteralPath $rx
+    $modes = @{ 0 = 'boot'; 1 = 'system'; 2 = 'auto'; 3 = 'demand'; 4 = 'disabled' }
+    foreach ($n in 'PcaSvc', 'InventorySvc', 'lfsvc', 'cbdhsvc', 'DoSvc') {
+        $start = $props.$n
+        if ($null -eq $start -or $null -eq $modes[[int]$start]) { continue }
+        $state = $props."${n}State"
+        if ($start -eq 4 -and $state -eq 4) {
+            # A running service cannot be stopped once disabled: enable it for the start, then disable it again.
+            sc.exe config $n start= demand 2>&1 | Out-Null
+            sc.exe start $n 2>&1 | Out-Null
+            sc.exe config $n start= disabled 2>&1 | Out-Null
+        } else {
+            sc.exe config $n start= $modes[[int]$start] 2>&1 | Out-Null
+            if ($state -eq 4) { sc.exe start $n 2>&1 | Out-Null }
+            elseif ($state -eq 1) { sc.exe stop $n 2>&1 | Out-Null }
+        }
+    }
+    $split = $props.SvcHostSplitThresholdInKB
+    if ($null -ne $split) {
+        Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name SvcHostSplitThresholdInKB -Value $split -Type DWord
+    }
+    $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    if ($props.AutoRestartShellAbsent -eq 1) { Remove-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell }
+    elseif ($null -ne $props.AutoRestartShell) { Set-ItemProperty -LiteralPath $winlogon -Name AutoRestartShell -Value $props.AutoRestartShell -Type DWord }
+}
+
+# Folders and drives opened from other programs, the desktop and Win+R were routed to rust-explorer.
+# Its .reg exports (admin-only Program Files) go back to the signed-in user; with no export the binding is
+# simply dropped, but only when it still points at rust-explorer.
+$verbs = 'Directory', 'Folder', 'Drive'
+$sid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+for ($i = 0; $i -lt $verbs.Count; $i++) {
+    $verb = $verbs[$i]
+    $key = "HKCU:\Software\Classes\$verb\shell\open"
+    $backup = Join-Path $rxDir "folders-$i.reg"
+    $restored = $false
+    if (Test-Path -LiteralPath $backup) {
+        $bytes = [IO.File]::ReadAllBytes($backup)
+        if ($bytes.Length -gt 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
+            $text = [Text.Encoding]::Unicode.GetString($bytes, 2, $bytes.Length - 2)
+            $old = "HKEY_CURRENT_USER\Software\Classes\$verb\shell\open"
+            $new = "HKEY_USERS\$sid\Software\Classes\$verb\shell\open"
+            if ($text.StartsWith('Windows Registry Editor Version 5.00') -and ($text.Contains("[$old") -or $text.Contains("[$new"))) {
+                $text = $text.Replace("[$old", "[$new")
+                $staged = Join-Path $env:TEMP "winrust-folder-$i.reg"
+                [IO.File]::WriteAllText($staged, $text, [Text.Encoding]::Unicode)
+                # Import merges, so drop the current key first: its DelegateExecute value would otherwise
+                # keep Windows on Explorer's built-in handler and ignore the restored command.
+                Remove-Item -LiteralPath $key -Recurse -Force
+                reg.exe import "$staged" 2>&1 | Out-Null
+                Remove-Item -LiteralPath $staged -Force
+                $restored = $true
+            }
+        }
+    }
+    if (-not $restored) {
+        $command = (Get-ItemProperty -LiteralPath "$key\command" -Name '(default)' -ErrorAction SilentlyContinue).'(default)'
+        if ($command -like '*rust-explorer.exe*') { Remove-Item -LiteralPath $key -Recurse -Force }
+    }
+}
+
+Remove-Item -LiteralPath (Join-Path $env:ProgramData 'plugin-launcher\rs-overlay.lnk') -Force
+Remove-Item -LiteralPath (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Rust Explorer.lnk') -Force
+
+# No WinRust shell is left now: make Explorer the shell again before restoring the taskbar it shows.
+foreach ($n in 'rs-shell', 'rust-explorer') { Get-Process -Name $n | Stop-Process -Force }
+Start-Sleep -Milliseconds 300
+Ensure-ExplorerShell
+
+# topbar hides the Windows taskbar and shrinks the work area; --restore undoes both. Without the executable
+# (Defender may have taken it), the same is done directly. Both need Explorer's taskbar to exist first.
+$topbar = Join-Path $pf 'topbar\topbar.exe'
+if (Test-Path -LiteralPath $topbar) {
+    Start-Process -FilePath $topbar -ArgumentList '--restore' -Wait
+} else {
+    $taskbar = Get-Taskbar
+    if ((Test-Path -LiteralPath (Join-Path $env:APPDATA 'topbar-taskbar-state.txt')) -or ($taskbar -ne [IntPtr]::Zero -and -not [WinRustShell]::IsWindowVisible($taskbar))) {
+        [void](Restore-TaskbarWindow)
+    }
+}
+Start-Sleep -Milliseconds 500
+
+# WinRust's change journal (Windows Search service, the SearchHost block, the search box) replayed newest first.
+$journal = Join-Path $pf 'WinRust\journal'
+if (Test-Path -LiteralPath $journal) {
+    foreach ($file in Get-ChildItem -LiteralPath $journal -Filter '*.txt') {
+        $lines = @([IO.File]::ReadAllLines($file.FullName))
+        [array]::Reverse($lines)
+        foreach ($line in $lines) {
+            $f = $line.Split('|', 6)
+            if ($f[0] -eq 'svc') {
+                sc.exe config $f[1] start= $f[2] 2>&1 | Out-Null
+            } elseif ($f[0] -eq 'reg' -and $f.Count -ge 4) {
+                if ($f[3] -eq '-') { reg.exe delete $f[1] /v $f[2] /f 2>&1 | Out-Null }
+                else { reg.exe add $f[1] /v $f[2] /t $f[3] /d $f[4] /f 2>&1 | Out-Null }
+            }
+        }
+    }
+} elseif (Test-Path -LiteralPath (Join-Path $pf 'rs-search\rs.exe')) {
+    # No journal left, but the search plugin was installed: put the Windows defaults back.
+    sc.exe config WSearch start= delayed-auto 2>&1 | Out-Null
+    Remove-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\SearchHost.exe' -Name Debugger
+}
+sc.exe start WSearch 2>&1 | Out-Null
+
+# Task Manager: put back the replacement that was there before (for example Argus), not just "no Debugger".
+$tmKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe'
+$tmState = 'HKLM:\SOFTWARE\plugin-launcher\rtaskmgr-win32'
+$tmExe = Join-Path $pf 'rtaskmgr\rtaskmgr-win32.exe'
+if (Test-Path -LiteralPath $tmExe) { & $tmExe --undo-speed | Out-Null }
+$current = (Get-ItemProperty -LiteralPath $tmKey -Name Debugger -ErrorAction SilentlyContinue).Debugger
+if ($current -like '*rtaskmgr*') {
+    $old = (Get-ItemProperty -LiteralPath $tmState -Name Debugger -ErrorAction SilentlyContinue).Debugger
+    if ($old) { Set-ItemProperty -LiteralPath $tmKey -Name Debugger -Value $old }
+    else { Remove-ItemProperty -LiteralPath $tmKey -Name Debugger }
+}
+Remove-Item -LiteralPath $tmState -Recurse -Force
+
+# Photo viewer registrations and Start menu shortcuts.
+foreach ($e in 'jpg', 'jpeg', 'jfif', 'png', 'bmp', 'gif', 'tif', 'tiff', 'webp', 'heic', 'avif') {
+    reg.exe delete "HKLM\SOFTWARE\Classes\.$e\OpenWithProgids" /v WinRustPhoto /f 2>&1 | Out-Null
+}
+reg.exe delete 'HKLM\SOFTWARE\RegisteredApplications' /v 'WinRust Photo Viewer' /f 2>&1 | Out-Null
+reg.exe delete 'HKLM\SOFTWARE\Classes\WinRustPhoto' /f 2>&1 | Out-Null
+reg.exe delete 'HKLM\SOFTWARE\WinRust\PhotoView' /f 2>&1 | Out-Null
+$start = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
+foreach ($n in 'Photo viewer', 'Task manager', 'WinRust Disk', 'WinRust Settings', 'WinRust Explorer') {
+    Remove-Item -LiteralPath (Join-Path $start "$n.lnk") -Force
+}
+
+# topbar also adds a block to the PowerShell profiles; take it out of both shells.
+# Documents can be redirected (OneDrive), so ask Windows where it is.
+$docs = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name Personal).Personal
+$docs = [Environment]::ExpandEnvironmentVariables($docs)
+foreach ($sub in 'WindowsPowerShell', 'PowerShell') {
+    $profilePath = Join-Path (Join-Path $docs $sub) 'Microsoft.PowerShell_profile.ps1'
+    if (Test-Path -LiteralPath $profilePath) {
+        $text = [string](Get-Content -LiteralPath $profilePath -Raw)
+        $text = [regex]::Replace($text, '(?s)# >>> topbar >>>.*?# <<< topbar <<<\r?\n?', '')
+        if ($text.Trim()) { Set-Content -LiteralPath $profilePath -Value $text -Encoding UTF8 }
+        else { Remove-Item -LiteralPath $profilePath -Force }
+    }
+}
+
+# Component folders, then the auto-update copy (its journal was just replayed).
+foreach ($d in 'topbar', 'rs-search', 'rtaskmgr', 'wiztree', 'photoview', 'rust-settings', 'rust-explorer', 'winrust-files', 'purge', 'debloat') {
+    Remove-Item -LiteralPath (Join-Path $pf $d) -Recurse -Force
+}
+Remove-Item -LiteralPath (Join-Path $pf 'WinRust') -Recurse -Force
+Remove-Item -LiteralPath $rx -Recurse -Force
+Remove-Item -LiteralPath $rxDir -Recurse -Force
+
+# One more check: if the shell hand-off or the taskbar restore did not survive, do it now.
+if (-not (Test-ExplorerShell)) { Ensure-ExplorerShell }
