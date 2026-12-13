@@ -1,0 +1,149 @@
+{
+    "version": "0.4.0",
+    "description": "Unofficial Cloudflare WARP MASQUE client for Windows with a system VPN, SOCKS5/HTTP proxy, chain proxy and routing rules.",
+    "homepage": "https://github.com/GeorgeXie2333/usque-app",
+    "license": "MIT",
+    "notes": [
+        "Usque installs a machine-wide Windows service (UsqueAgent) and the Wintun driver, so installing and uninstalling prompt for administrator approval. The app is installed to the official location (%ProgramFiles%\\Usque, or the directory used by an earlier install), not to Scoop's apps directory.",
+        "Launch Usque from the Start Menu shortcut the installer creates; Scoop does not add a shim because the application lives outside Scoop's directory.",
+        "Accounts, settings, logs and engine data live in %LOCALAPPDATA%\\Usque and %APPDATA%\\io.github.georgexie2333\\Usque, linked to '$persist_dir\\AppData\\...' so they survive updates, reinstalls and 'scoop uninstall'.",
+        "Usque updates itself in place from the app. 'scoop update usque' only runs the installer when this bucket has a newer version, and the installer rejects downgrades; avoid updating past the bucket version if you rely on Scoop to manage it.",
+        "Uninstalling runs Usque's registered quiet uninstaller, which stops and removes the Agent service, firewall rules and Start Menu shortcut but keeps user data unless it is deleted from within the app.",
+        "The Windows packages are signed with the project's self-signed certificate, so SmartScreen may warn; the installer verifies its payload by hash and signer."
+    ],
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.0/usque-v0.4.0-windows-x64-v2.exe#/usque-setup.exe",
+            "hash": "9f11e31b2566232054fd678d706a5c8bfeeb05e426f01fdad7979f4c657e50fc"
+        },
+        "arm64": {
+            "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.0/usque-v0.4.0-windows-arm64.exe#/usque-setup.exe",
+            "hash": "bd0cbe8a72df95609f9e96c83d195ef8688cd15976231bb24621e63bb7da9855"
+        }
+    },
+    "installer": {
+        "script": [
+            "$setup = \"$dir\\usque-setup.exe\"",
+            "if (!(Test-Path -LiteralPath $setup)) { abort 'The Usque installer was not downloaded.' }",
+            "try {",
+            "    $p = Start-Process -FilePath $setup -ArgumentList '-quiet' -Verb RunAs -PassThru -ErrorAction Stop",
+            "} catch {",
+            "    abort \"Usque setup could not start: $_\"",
+            "}",
+            "$deadline = [DateTime]::UtcNow.AddMinutes(30)",
+            "while (-not $p.HasExited) {",
+            "    if ([DateTime]::UtcNow -gt $deadline) { abort 'Usque setup is still running after 30 minutes.' }",
+            "    Start-Sleep -Milliseconds 500",
+            "}",
+            "if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010 -and $p.ExitCode -ne 1641) {",
+            "    abort \"Usque setup failed (exit code $($p.ExitCode)).\"",
+            "}",
+            "$location = (Get-ItemProperty -LiteralPath 'HKLM:\\SOFTWARE\\Usque' -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation",
+            "if (-not $location -or -not (Test-Path -LiteralPath (Join-Path $location 'usque.exe'))) {",
+            "    abort 'Usque setup finished but usque.exe was not installed.'",
+            "}"
+        ]
+    },
+    "post_install": [
+        "$pairs = @(",
+        "    @(\"$env:LOCALAPPDATA\\Usque\", \"$persist_dir\\AppData\\Local\\Usque\"),",
+        "    @(\"$env:APPDATA\\io.github.georgexie2333\\Usque\", \"$persist_dir\\AppData\\Roaming\\io.github.georgexie2333\\Usque\")",
+        ")",
+        "foreach ($pair in $pairs) {",
+        "    $source, $target = $pair",
+        "    if (!(Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Path $target -Force | Out-Null }",
+        "    if (Test-Path -LiteralPath $source) {",
+        "        $item = Get-Item -LiteralPath $source -Force",
+        "        if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { continue }",
+        "        $entries = @(Get-ChildItem -LiteralPath $source -Force)",
+        "        if ($entries.Count -gt 0) {",
+        "            if (@(Get-ChildItem -LiteralPath $target -Force).Count -eq 0) {",
+        "                $entries | Copy-Item -Destination $target -Recurse -Force -ErrorAction Stop",
+        "            } else {",
+        "                $backup = \"$source.original-$(Get-Date -Format 'yyyyMMddHHmmss')\"",
+        "                Move-Item -LiteralPath $source -Destination $backup -ErrorAction Stop",
+        "            }",
+        "        }",
+        "    }",
+        "    if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Recurse -Force -ErrorAction Stop }",
+        "    $parent = Split-Path -Parent $source",
+        "    if (!(Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }",
+        "    New-DirectoryJunction $source $target | Out-Null",
+        "}"
+    ],
+    "uninstaller": {
+        "script": [
+            "if ($cmd -ne 'uninstall') { return }",
+            "$key = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Usque'",
+            "$quiet = (Get-ItemProperty -LiteralPath $key -Name QuietUninstallString -ErrorAction SilentlyContinue).QuietUninstallString",
+            "if (-not $quiet) {",
+            "    warn 'Usque is not registered; skipping the vendor uninstaller.'",
+            "    return",
+            "}",
+            "if ($quiet -notmatch '^\\s*\"([^\"]+)\"\\s*(.*)$') { abort 'Usque registered an unexpected quiet uninstall command.' }",
+            "$exe = $Matches[1]",
+            "$arguments = $Matches[2]",
+            "# The helper stages into %TEMP% and rejects a copy launched through a different",
+            "# spelling of the same path, so give the elevated host a stable temp directory.",
+            "$oldTemp = $env:TEMP",
+            "$oldTmp = $env:TMP",
+            "$stableTemp = [IO.Path]::GetTempPath()",
+            "$env:TEMP = $stableTemp",
+            "$env:TMP = $stableTemp",
+            "try {",
+            "    $p = Start-Process -FilePath $exe -ArgumentList $arguments -Verb RunAs -PassThru -ErrorAction Stop",
+            "} catch {",
+            "    $env:TEMP = $oldTemp",
+            "    $env:TMP = $oldTmp",
+            "    abort \"Usque uninstall could not start: $_\"",
+            "}",
+            "$deadline = [DateTime]::UtcNow.AddMinutes(30)",
+            "while (-not $p.HasExited -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }",
+            "$env:TEMP = $oldTemp",
+            "$env:TMP = $oldTmp",
+            "if (-not $p.HasExited) { abort 'Usque uninstall is still running after 30 minutes.' }",
+            "if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010 -and $p.ExitCode -ne 1641) {",
+            "    abort \"Usque uninstall failed (exit code $($p.ExitCode)).\"",
+            "}"
+        ]
+    },
+    "post_uninstall": [
+        "if ($cmd -ne 'uninstall') { return }",
+        "function Remove-UsqueJunction($source, $target) {",
+        "    $item = Get-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue",
+        "    if (-not $item -or $item.LinkType -ne 'Junction') { return }",
+        "    $current = @($item.Target)[0]",
+        "    $resolved = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue",
+        "    if ($resolved) { $current = $resolved.FullName }",
+        "    $expected = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue",
+        "    if ($expected -and $current -eq $expected.FullName) { $item.Delete() }",
+        "}",
+        "Remove-UsqueJunction \"$env:LOCALAPPDATA\\Usque\" \"$persist_dir\\AppData\\Local\\Usque\"",
+        "Remove-UsqueJunction \"$env:APPDATA\\io.github.georgexie2333\\Usque\" \"$persist_dir\\AppData\\Roaming\\io.github.georgexie2333\\Usque\"",
+        "$company = \"$env:APPDATA\\io.github.georgexie2333\"",
+        "if ((Test-Path -LiteralPath $company) -and -not (Get-ChildItem -LiteralPath $company -Force)) {",
+        "    Remove-Item -LiteralPath $company -Force -ErrorAction SilentlyContinue",
+        "}"
+    ],
+    "checkver": {
+        "github": "https://github.com/GeorgeXie2333/usque-app"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v$version/usque-v$version-windows-x64-v2.exe#/usque-setup.exe",
+                "hash": {
+                    "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v$version/SHA256SUMS",
+                    "regex": "(?m)^([a-fA-F0-9]{64})\\s+usque-v$version-windows-x64-v2\\.exe\\s*$"
+                }
+            },
+            "arm64": {
+                "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v$version/usque-v$version-windows-arm64.exe#/usque-setup.exe",
+                "hash": {
+                    "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v$version/SHA256SUMS",
+                    "regex": "(?m)^([a-fA-F0-9]{64})\\s+usque-v$version-windows-arm64\\.exe\\s*$"
+                }
+            }
+        }
+    }
+}
