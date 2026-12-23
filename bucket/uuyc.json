@@ -1,13 +1,13 @@
 {
-    "version": "4.52.0.7792",
+    "version": "4.52.1.7989",
     "description": "网易UU远程，提供低延迟远程连接与云游戏体验。",
     "homepage": "https://uuyc.163.com/",
     "license": {
         "identifier": "Proprietary",
         "url": "https://uuyc.163.com/"
     },
-    "url": "https://a56.gdl.netease.com/UURemote_Setup_4.52.0.7792_1218121949_gwqd.exe?key1=9839d6ccec457aca599e1eb644ebf2f7&key2=6b2b77f5&n=uuyc_4.52.0.exe",
-    "hash": "52ca915cb25844447488de2e47f8e403ad967aec059b41a56e038ffc5befb3b8",
+    "url": "https://a56.gdl.netease.com/UURemote_Setup_4.52.1.7989_1221133216_gwqd.exe?key1=44bfc27465562a84041fda3862814b4a&key2=6b2bbfbe&n=uuyc_4.52.1.exe",
+    "hash": "28d5fd650e67d5ad88c68553a799ccb947b563183bdd3370364183601242bf00",
     "installer": {
         "script": [
             "$src = \"$env:LOCALAPPDATA\\GameViewer\"",
