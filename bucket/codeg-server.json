@@ -1,12 +1,12 @@
 {
-    "version": "0.59.0",
+    "version": "0.60.0",
     "description": "Collaborative multi-agent AI coding workspace. Server edition.",
     "homepage": "https://github.com/xintaofei/codeg",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/xintaofei/codeg/releases/download/v0.59.0/codeg-server-windows-x64.zip",
-            "hash": "6dfa0550b5d47ce377e6142198780faaaa8eb16dbf40a49821f700927246bb6d",
+            "url": "https://github.com/xintaofei/codeg/releases/download/v0.60.0/codeg-server-windows-x64.zip",
+            "hash": "b987807cfe267c989d29887e71b46ba9342ab37a3a2440ae20a9939ead4decd5",
             "extract_dir": "codeg-server-windows-x64"
         }
     },
