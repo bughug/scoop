@@ -1,5 +1,5 @@
 {
-    "version": "0.4.0",
+    "version": "0.4.1",
     "description": "Unofficial Cloudflare WARP MASQUE client for Windows with a system VPN, SOCKS5/HTTP proxy, chain proxy and routing rules.",
     "homepage": "https://github.com/GeorgeXie2333/usque-app",
     "license": "MIT",
@@ -13,12 +13,12 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.0/usque-v0.4.0-windows-x64-v2.exe#/usque-setup.exe",
-            "hash": "9f11e31b2566232054fd678d706a5c8bfeeb05e426f01fdad7979f4c657e50fc"
+            "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.1/usque-v0.4.1-windows-x64-v2.exe#/usque-setup.exe",
+            "hash": "2fbee4bc8f2b3562d8493e3322c568eb706342cd795efa8638ee7ece88c2189e"
         },
         "arm64": {
-            "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.0/usque-v0.4.0-windows-arm64.exe#/usque-setup.exe",
-            "hash": "bd0cbe8a72df95609f9e96c83d195ef8688cd15976231bb24621e63bb7da9855"
+            "url": "https://github.com/GeorgeXie2333/usque-app/releases/download/v0.4.1/usque-v0.4.1-windows-arm64.exe#/usque-setup.exe",
+            "hash": "6efc9c0e80f42befc213dff82d86796e7b25b5446af22d0e1e6234bf26b3f2aa"
         }
     },
     "installer": {
