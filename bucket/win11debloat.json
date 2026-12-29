@@ -1,0 +1,71 @@
+{
+    "version": "2026.12.28-r2",
+    "description": "Lightweight PowerShell script to declutter and customize Windows 10 and 11 by removing preinstalled apps and disabling telemetry, ads and suggestions.",
+    "homepage": "https://github.com/Raphire/Win11Debloat",
+    "license": "MIT",
+    "notes": [
+        "Win11Debloat is a PowerShell script bundle: launch it from the Start menu shortcut or with 'win11debloat'. The launcher requests administrator approval and runs Windows PowerShell 5.1.",
+        "The launcher log and Win11Debloat's logs, saved settings, preferences and registry backups live in %LOCALAPPDATA%\\Win11Debloat, linked to '$persist_dir\\AppData\\Local\\Win11Debloat' so they survive updates and reinstalls.",
+        "The 'win11debloat' shim and Start menu shortcut run Run.bat, which ignores command-line arguments. For the CLI, run Win11Debloat.ps1 with Windows PowerShell 5.1 as administrator; see the project wiki for the available parameters.",
+        "Win11Debloat changes Windows settings and removes apps outside Scoop. Uninstalling the package does not undo those changes; revert them in Win11Debloat or with the registry backups before uninstalling. Use 'scoop uninstall -p win11debloat' to remove the persisted data as well."
+    ],
+    "url": "https://github.com/Raphire/Win11Debloat/releases/download/2026.12.28-r2/Win11Debloat.zip",
+    "hash": "6cac2552e22e577679bdd418e7cfef5bcff8f67d2422fc67f48e27cf1ee582fb",
+    "extract_dir": "Win11Debloat-2026.12.28-r2",
+    "bin": [
+        [
+            "Run.bat",
+            "win11debloat"
+        ]
+    ],
+    "shortcuts": [
+        [
+            "Run.bat",
+            "Win11Debloat"
+        ]
+    ],
+    "post_install": [
+        "$source = \"$env:LOCALAPPDATA\\Win11Debloat\"",
+        "$target = \"$persist_dir\\AppData\\Local\\Win11Debloat\"",
+        "if (!(Test-Path -LiteralPath $target)) { New-Item -ItemType Directory -Path $target -Force | Out-Null }",
+        "$item = Get-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue",
+        "$isJunction = $item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)",
+        "if ($item -and -not $isJunction) {",
+        "    $entries = @(Get-ChildItem -LiteralPath $source -Force)",
+        "    if ($entries.Count -gt 0) {",
+        "        if (@(Get-ChildItem -LiteralPath $target -Force).Count -eq 0) {",
+        "            $entries | Copy-Item -Destination $target -Recurse -Force -ErrorAction Stop",
+        "        } else {",
+        "            Move-Item -LiteralPath $source -Destination \"$source.original-$(Get-Date -Format 'yyyyMMddHHmmss')\" -ErrorAction Stop",
+        "        }",
+        "    }",
+        "    if (Test-Path -LiteralPath $source) { Remove-Item -LiteralPath $source -Recurse -Force -ErrorAction Stop }",
+        "}",
+        "if (-not $isJunction) { New-DirectoryJunction $source $target | Out-Null }"
+    ],
+    "pre_uninstall": [
+        "if ($cmd -ne 'uninstall') { return }",
+        "function Remove-AppJunction($source, $target) {",
+        "    $item = Get-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue",
+        "    if (-not $item -or $item.LinkType -ne 'Junction') { return }",
+        "    $current = @($item.Target)[0]",
+        "    $resolved = Get-Item -LiteralPath $current -Force -ErrorAction SilentlyContinue",
+        "    if ($resolved) { $current = $resolved.FullName }",
+        "    $expected = Get-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue",
+        "    if ($expected -and $current -eq $expected.FullName) { $item.Delete() }",
+        "}",
+        "Remove-AppJunction \"$env:LOCALAPPDATA\\Win11Debloat\" \"$persist_dir\\AppData\\Local\\Win11Debloat\""
+    ],
+    "checkver": {
+        "github": "https://api.github.com/repos/Raphire/Win11Debloat/releases/latest",
+        "regex": "^v?([\\w.-]+)$"
+    },
+    "autoupdate": {
+        "url": "https://github.com/Raphire/Win11Debloat/releases/download/$version/Win11Debloat.zip",
+        "extract_dir": "Win11Debloat-$version",
+        "hash": {
+            "url": "$baseurl/SHA256SUMS",
+            "regex": "(?m)^([a-fA-F0-9]{64})\\s+Win11Debloat\\.zip\\s*$"
+        }
+    }
+}
