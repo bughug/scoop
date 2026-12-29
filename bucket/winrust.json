@@ -1,5 +1,5 @@
 {
-    "version": "0.9.0",
+    "version": "0.9.1",
     "description": "Your Windows, minus the bloat. Taskbar, file search and Task Manager rebuilt in Rust.",
     "homepage": "https://github.com/Lemxy/WinRust",
     "license": "MIT OR Apache-2.0",
@@ -11,8 +11,8 @@
         "Uninstalling runs the WinRust rollback, which removes every installed component and restores Windows.",
         "Windows Defender sometimes quarantines WinRust.exe as a false positive; uninstalling then removes WinRust itself and hands the desktop and taskbar back to Windows Explorer."
     ],
-    "url": "https://github.com/Lemxy/WinRust/releases/download/v0.9.0/WinRust.exe",
-    "hash": "4fe374a3b960cc1a7d1cdcf80cecb418960c457b2ee693be333e57c7cb8ec55d",
+    "url": "https://github.com/Lemxy/WinRust/releases/download/v0.9.1/WinRust.exe",
+    "hash": "9bf04ae36bc8feb0d2078b42ebd7ac976dc4fc24ebcc512547348954387c82dc",
     "installer": {
         "script": [
             "$exe = \"$dir\\WinRust.exe\"",
