@@ -13,7 +13,7 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/boostguy/edgeway/releases/download/v1.2.5/edgeway-windows-amd64-v1.2.5.exe",
+            "url": "https://github.com/boostguy/edgeway/releases/download/v1.2.5/edgeway-windows-amd64-v1.2.5.exe#/edgeway.exe",
             "hash": "e4f0124f814e625cca0263babac37165f99bee3f674ecae818d98037d1ff8904"
         }
     },
@@ -36,7 +36,7 @@
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/boostguy/edgeway/releases/download/v$version/edgeway-windows-amd64-v$version.exe",
+                "url": "https://github.com/boostguy/edgeway/releases/download/v$version/edgeway-windows-amd64-v$version.exe#/edgeway.exe",
                 "hash": {
                     "url": "$baseurl/SHA256SUMS.txt",
                     "regex": "(?m)^([a-fA-F0-9]{64})\\s+edgeway-windows-amd64-v$version\\.exe\\s*$"
